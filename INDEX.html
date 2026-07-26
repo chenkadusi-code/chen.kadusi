@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Wolt Market Store Ops Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1d2129; --border:#2a2f3a;
+    --text:#e8eaed; --muted:#9aa3b2; --accent:#00c2b2;
+    --c1:#00c2b2; --c2:#5b8def; --c3:#f5a623; --c4:#e0555a; --c5:#9b6bd6;
+  }
+  *{box-sizing:border-box;}
+  body{background:var(--bg);color:var(--text);font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;margin:0;padding:24px 32px 60px;}
+  h1{font-size:22px;margin:0 0 4px;}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:24px;}
+  .kpis{display:grid;grid-template-columns:repeat(7,1fr);gap:12px;margin-bottom:28px;}
+  .kpi{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px;}
+  .kpi .label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;}
+  .kpi .value{font-size:20px;font-weight:600;}
+  .kpi .delta{font-size:12px;margin-top:4px;}
+  .up{color:#e0555a;} .down{color:#3ecf8e;} .flat{color:var(--muted);}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:18px;}
+  .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:18px;margin-bottom:18px;}
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px 18px;}
+  .panel h2{font-size:14px;margin:0 0 12px;color:var(--text);font-weight:600;}
+  .panel .note{font-size:11px;color:var(--muted);margin-top:8px;}
+  canvas{max-height:280px;}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;}
+  th,td{padding:7px 10px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap;}
+  th{color:var(--muted);font-weight:600;text-transform:uppercase;font-size:10.5px;letter-spacing:.03em;position:sticky;top:0;background:var(--panel);cursor:pointer;}
+  td:first-child,th:first-child{text-align:left;}
+  tr:hover td{background:var(--panel2);}
+  .tablewrap{max-height:520px;overflow:auto;border-radius:8px;}
+  .legend-note{font-size:11px;color:var(--muted);margin-top:6px;}
+  .badge{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;background:#22262f;color:var(--muted);margin-left:8px;}
+  .defs{columns:2;column-gap:32px;font-size:12.5px;color:var(--muted);line-height:1.6;}
+  .defs b{color:var(--text);}
+  footer{margin-top:32px;font-size:11px;color:var(--muted);}
+</style>
+</head>
+<body>
+
+<h1>Wolt Market &mdash; Store Ops Dashboard</h1>
+<div class="sub" id="subhead"></div>
+
+<div class="kpis" id="kpis"></div>
+
+<div class="grid2">
+  <div class="panel">
+    <h2>Orders volume &mdash; weekly, by store</h2>
+    <canvas id="ordersChart"></canvas>
+  </div>
+  <div class="panel">
+    <h2>GOV (₪) &mdash; weekly, by store</h2>
+    <canvas id="govChart"></canvas>
+  </div>
+</div>
+
+<div class="grid2">
+  <div class="panel">
+    <h2>Perfect Order Fulfillment Rate (POFR%) &mdash; weekly, by store</h2>
+    <canvas id="pofrChart"></canvas>
+    <div class="note">POFR% = share of orders with no quality issue (missing/uncollected items, rejections, refunds, bad ratings, support tickets, etc.). Higher is better.</div>
+  </div>
+  <div class="panel">
+    <h2>Availability &mdash; weighted vs. in-stock (binary), latest week</h2>
+    <canvas id="availChart"></canvas>
+  </div>
+</div>
+
+<div class="panel" style="margin-bottom:18px;">
+  <h2>Quality issues &mdash; total over 4 weeks, by store</h2>
+  <canvas id="qualityChart" style="max-height:320px;"></canvas>
+  <div class="note">Missing items = customer reported item missing. Undelivered = order had item(s) not collected/substituted at pick. Rejections = order declined by venue or auto-rejected. Refund orders = orders with a merchant-related refund.</div>
+</div>
+
+<div class="panel">
+  <h2>Full data &mdash; per store, per week <span class="badge">click a header to sort</span></h2>
+  <div class="tablewrap">
+    <table id="dataTable">
+      <thead>
+        <tr>
+          <th>Store</th><th>Week</th><th>Orders</th><th>GOV (₪)</th><th>AOV (₪)</th>
+          <th>Missing items</th><th>Undelivered</th><th>Refund orders</th><th>Refund value (₪)</th>
+          <th>Rejections</th><th>POFR%</th><th>Weighted avail.%</th><th>In-stock avail.%</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel" style="margin-top:18px;">
+  <h2>Metric definitions</h2>
+  <div class="defs">
+    <div><b>GOV</b> &mdash; Gross Order Value, local currency (₪/ILS), including fees.</div>
+    <div><b>Orders volume</b> &mdash; total completed order count for the period.</div>
+    <div><b>AOV</b> &mdash; average order value (GOV / orders).</div>
+    <div><b>Missing items</b> &mdash; distinct orders where the customer reported an item missing.</div>
+    <div><b>Undelivered</b> &mdash; distinct orders where some items were not collected or substituted at the store (Wolt Market's <i>venue_not_collected_items_orders_count</i>).</div>
+    <div><b>Rejections</b> &mdash; orders rejected by the venue or automatically (busy, closing soon, item unavailable, no couriers, etc.).</div>
+    <div><b>Refund orders / value</b> &mdash; orders with a merchant-related refund, and the reconciled refund value.</div>
+    <div><b>POFR%</b> &mdash; Perfect Order Fulfillment Rate: share of orders with zero quality defects.</div>
+    <div><b>Weighted / in-stock availability%</b> &mdash; order-weighted and binary in-stock availability during opening hours.</div>
+    <div><b>Variable profit</b> &mdash; net revenue less cost of sales, redeliveries and support cost, local currency.</div>
+  </div>
+</div>
+
+<footer>Source: Wolt Market semantic layer &mdash; PRODUCTION.MART.WOLT_MARKET_VENUE_METRICS_WM (period = week). Weeks are Mon&ndash;Sun; the 4 most recent <b>completed</b> weeks as of the report date are shown. Validate business-critical numbers before acting on them.</footer>
+
+<script>
+const D = {"stores": ["Wolt Market | Herzliya", "Wolt Market | Kiryat Ono", "Wolt Market | Lev Haaretz", "Wolt Market | Netanya", "Wolt Market | Ramat Hasharon"], "weeks": ["2026-06-15", "2026-06-22", "2026-06-29", "2026-07-06"], "week_labels": {"2026-06-15": "Jun 15\u2013Jun 21", "2026-06-22": "Jun 22\u2013Jun 28", "2026-06-29": "Jun 29\u2013Jul 05", "2026-07-06": "Jul 06\u2013Jul 12"}, "data": {"Wolt Market | Herzliya": {"2026-06-15": {"orders": 4004.0, "gov": 837678.0776, "aov": 209.2103090909, "missing": 8.0, "undelivered": 49.0, "refund_orders": 68.0, "refund_value": 4437.3248, "rejected": 1.0, "pofr": 91.5879, "sm_rejection_rate": 1.2195, "weighted_avail": 87.77690233, "binary_avail": 80.39039675000001, "ordered_items": 32996.0, "pre_sub_not_fulfilled": 49.0, "post_sub_not_fulfilled": 49.0, "variable_profit": 60406.0909}, "2026-06-22": {"orders": 4018.0, "gov": 855396.1605, "aov": 212.8910304878, "missing": 14.0, "undelivered": 42.0, "refund_orders": 61.0, "refund_value": 4898.4784, "rejected": 4.0, "pofr": 91.8423, "sm_rejection_rate": 1.0413999999999999, "weighted_avail": 87.85161243, "binary_avail": 78.78301458, "ordered_items": 33579.0, "pre_sub_not_fulfilled": 42.0, "post_sub_not_fulfilled": 42.0, "variable_profit": 59018.0275}, "2026-06-29": {"orders": 4011.0, "gov": 830732.0684, "aov": 207.1134550985, "missing": 16.0, "undelivered": 84.0, "refund_orders": 73.0, "refund_value": 5989.2743, "rejected": 4.0, "pofr": 92.3192, "sm_rejection_rate": 2.088, "weighted_avail": 87.19554288, "binary_avail": 78.71294626000001, "ordered_items": 32655.0, "pre_sub_not_fulfilled": 108.0, "post_sub_not_fulfilled": 108.0, "variable_profit": 36705.1892}, "2026-07-06": {"orders": 3999.0, "gov": 842030.0214, "aov": 210.5601453863, "missing": 16.0, "undelivered": 51.0, "refund_orders": 59.0, "refund_value": 6630.7947, "rejected": 5.0, "pofr": 92.6775, "sm_rejection_rate": 1.2702, "weighted_avail": 86.27801835, "binary_avail": 78.66193292, "ordered_items": 33579.0, "pre_sub_not_fulfilled": 56.0, "post_sub_not_fulfilled": 56.0, "variable_profit": 40243.9271}}, "Wolt Market | Kiryat Ono": {"2026-06-15": {"orders": 3662.0, "gov": 775904.1316, "aov": 211.8798830147, "missing": 6.0, "undelivered": 34.0, "refund_orders": 27.0, "refund_value": 1159.0737, "rejected": 1.0, "pofr": 95.4805, "sm_rejection_rate": 0.9257, "weighted_avail": 85.3518392, "binary_avail": 78.72441257, "ordered_items": 32769.0, "pre_sub_not_fulfilled": 34.0, "post_sub_not_fulfilled": 34.0, "variable_profit": 44324.654}, "2026-06-22": {"orders": 3760.0, "gov": 809736.665, "aov": 215.3554960106, "missing": 8.0, "undelivered": 34.0, "refund_orders": 38.0, "refund_value": 2070.6461, "rejected": 0.0, "pofr": 93.40220000000001, "sm_rejection_rate": 0.9008999999999999, "weighted_avail": 85.50440327, "binary_avail": 78.50206591999999, "ordered_items": 33799.0, "pre_sub_not_fulfilled": 35.0, "post_sub_not_fulfilled": 35.0, "variable_profit": 42942.0732}, "2026-06-29": {"orders": 4061.0, "gov": 854776.9379, "aov": 210.4843481655, "missing": 6.0, "undelivered": 40.0, "refund_orders": 33.0, "refund_value": 3514.7572, "rejected": 2.0, "pofr": 91.6564, "sm_rejection_rate": 0.9816, "weighted_avail": 84.99332349, "binary_avail": 78.4474901, "ordered_items": 35752.0, "pre_sub_not_fulfilled": 43.0, "post_sub_not_fulfilled": 43.0, "variable_profit": 26910.7942}, "2026-07-06": {"orders": 4187.0, "gov": 887740.0091, "aov": 212.0229302842, "missing": 5.0, "undelivered": 41.0, "refund_orders": 37.0, "refund_value": 991.2034, "rejected": 2.0, "pofr": 87.6487, "sm_rejection_rate": 0.9757, "weighted_avail": 84.40666537, "binary_avail": 77.54228936000001, "ordered_items": 36960.0, "pre_sub_not_fulfilled": 42.0, "post_sub_not_fulfilled": 42.0, "variable_profit": 30195.0326}}, "Wolt Market | Lev Haaretz": {"2026-06-15": {"orders": 1789.0, "gov": 408069.0576, "aov": 228.0989701509, "missing": 4.0, "undelivered": 8.0, "refund_orders": 16.0, "refund_value": 600.0049, "rejected": 3.0, "pofr": 86.7778, "sm_rejection_rate": 0.4444, "weighted_avail": 88.33395371, "binary_avail": 82.49396997000001, "ordered_items": 16847.0, "pre_sub_not_fulfilled": 8.0, "post_sub_not_fulfilled": 8.0, "variable_profit": 20492.8422}, "2026-06-22": {"orders": 2190.0, "gov": 485938.2028, "aov": 221.8895903196, "missing": 6.0, "undelivered": 20.0, "refund_orders": 18.0, "refund_value": 849.0248, "rejected": 2.0, "pofr": 88.0909, "sm_rejection_rate": 0.9091, "weighted_avail": 89.46945492, "binary_avail": 83.68148601, "ordered_items": 20209.0, "pre_sub_not_fulfilled": 24.0, "post_sub_not_fulfilled": 24.0, "variable_profit": 19096.0239}, "2026-06-29": {"orders": 2176.0, "gov": 476555.1285, "aov": 219.0051142004, "missing": 4.0, "undelivered": 13.0, "refund_orders": 25.0, "refund_value": 593.8616, "rejected": 0.0, "pofr": 85.9561, "sm_rejection_rate": 0.5947, "weighted_avail": 89.78930792, "binary_avail": 83.12049811, "ordered_items": 19765.0, "pre_sub_not_fulfilled": 13.0, "post_sub_not_fulfilled": 13.0, "variable_profit": 9259.0639}, "2026-07-06": {"orders": 2252.0, "gov": 491022.3147, "aov": 218.0383280195, "missing": 8.0, "undelivered": 19.0, "refund_orders": 19.0, "refund_value": 172.096, "rejected": 1.0, "pofr": 82.3477, "sm_rejection_rate": 0.8385, "weighted_avail": 87.06951521, "binary_avail": 81.52719269, "ordered_items": 20480.0, "pre_sub_not_fulfilled": 19.0, "post_sub_not_fulfilled": 19.0, "variable_profit": 3812.5783}}, "Wolt Market | Netanya": {"2026-06-15": {"orders": 3448.0, "gov": 678376.5924, "aov": 196.7449513921, "missing": 6.0, "undelivered": 11.0, "refund_orders": 36.0, "refund_value": 4797.2598, "rejected": 1.0, "pofr": 85.368, "sm_rejection_rate": 0.3175, "weighted_avail": 89.61005725999999, "binary_avail": 78.42985974999999, "ordered_items": 29160.0, "pre_sub_not_fulfilled": 11.0, "post_sub_not_fulfilled": 11.0, "variable_profit": 37424.6221}, "2026-06-22": {"orders": 3422.0, "gov": 685984.3702, "aov": 200.4629953828, "missing": 11.0, "undelivered": 16.0, "refund_orders": 50.0, "refund_value": 3425.4921, "rejected": 5.0, "pofr": 85.42450000000001, "sm_rejection_rate": 0.4636, "weighted_avail": 90.35953846, "binary_avail": 80.75371504, "ordered_items": 29773.0, "pre_sub_not_fulfilled": 16.0, "post_sub_not_fulfilled": 16.0, "variable_profit": 30866.9176}, "2026-06-29": {"orders": 3460.0, "gov": 692653.5745, "aov": 200.1888943642, "missing": 7.0, "undelivered": 10.0, "refund_orders": 44.0, "refund_value": 3944.909, "rejected": 0.0, "pofr": 87.2157, "sm_rejection_rate": 0.2879, "weighted_avail": 90.92335467, "binary_avail": 80.96052511, "ordered_items": 30193.0, "pre_sub_not_fulfilled": 10.0, "post_sub_not_fulfilled": 10.0, "variable_profit": 30911.8342}, "2026-07-06": {"orders": 3522.0, "gov": 708018.8399, "aov": 201.0274957127, "missing": 11.0, "undelivered": 22.0, "refund_orders": 37.0, "refund_value": 299.1548, "rejected": 4.0, "pofr": 83.9391, "sm_rejection_rate": 0.6199, "weighted_avail": 91.19381215, "binary_avail": 80.97535644, "ordered_items": 30862.0, "pre_sub_not_fulfilled": 21.0, "post_sub_not_fulfilled": 21.0, "variable_profit": 26050.1033}}, "Wolt Market | Ramat Hasharon": {"2026-06-15": {"orders": 2440.0, "gov": 532562.8436, "aov": 218.2634604918, "missing": 8.0, "undelivered": 23.0, "refund_orders": 32.0, "refund_value": 3056.6488, "rejected": 8.0, "pofr": 94.5859, "sm_rejection_rate": 0.9292999999999999, "weighted_avail": 86.38576746999999, "binary_avail": 78.36676729999999, "ordered_items": 21735.0, "pre_sub_not_fulfilled": 23.0, "post_sub_not_fulfilled": 23.0, "variable_profit": 41873.5328}, "2026-06-22": {"orders": 2487.0, "gov": 544997.4969, "aov": 219.1385190591, "missing": 2.0, "undelivered": 24.0, "refund_orders": 22.0, "refund_value": 3227.204, "rejected": 4.0, "pofr": 95.4165, "sm_rejection_rate": 0.9566, "weighted_avail": 87.89518027999999, "binary_avail": 79.80571549999999, "ordered_items": 21591.0, "pre_sub_not_fulfilled": 24.0, "post_sub_not_fulfilled": 24.0, "variable_profit": 41588.9673}, "2026-06-29": {"orders": 2365.0, "gov": 522960.5589, "aov": 221.1249720507, "missing": 6.0, "undelivered": 19.0, "refund_orders": 30.0, "refund_value": 2317.559, "rejected": 4.0, "pofr": 94.7413, "sm_rejection_rate": 0.7993, "weighted_avail": 87.63378878, "binary_avail": 80.17800508, "ordered_items": 21234.0, "pre_sub_not_fulfilled": 19.0, "post_sub_not_fulfilled": 19.0, "variable_profit": 31594.7453}, "2026-07-06": {"orders": 2490.0, "gov": 539325.8697, "aov": 216.5967348193, "missing": 8.0, "undelivered": 22.0, "refund_orders": 26.0, "refund_value": 2697.2206, "rejected": 2.0, "pofr": 95.2019, "sm_rejection_rate": 0.8796, "weighted_avail": 88.86155127, "binary_avail": 80.55593134, "ordered_items": 22002.0, "pre_sub_not_fulfilled": 22.0, "post_sub_not_fulfilled": 22.0, "variable_profit": 30624.8138}}}, "currency": "ILS"};
+const stores = D.stores;
+const weeks = D.weeks;
+const weekLabels = weeks.map(w => D.week_labels[w]);
+const colors = ['#00c2b2','#5b8def','#f5a623','#e0555a','#9b6bd6'];
+const cur = D.currency === 'ILS' ? '₪' : D.currency;
+
+function fmt(n, d=0){ return Number(n).toLocaleString('en-US', {maximumFractionDigits:d, minimumFractionDigits:d}); }
+function pct(n, d=1){ return fmt(n,d) + '%'; }
+
+// ---- Subheading ----
+document.getElementById('subhead').textContent =
+  `Herzliya · Ramat Hasharon · Lev Haaretz · Kiryat Ono · Netanya  —  4 full weeks: ${weekLabels[0]} through ${weekLabels[weekLabels.length-1]}  —  currency: ${D.currency}`;
+
+// ---- KPI cards (sum/avg across all 5 stores, all 4 weeks; delta = last week vs first week) ----
+function seriesAll(metric, agg){
+  return weeks.map(w => {
+    let vals = stores.map(s => D.data[s][w][metric]);
+    if(agg === 'sum') return vals.reduce((a,b)=>a+b,0);
+    return vals.reduce((a,b)=>a+b,0)/vals.length;
+  });
+}
+const ordersSeries = seriesAll('orders','sum');
+const govSeries = seriesAll('gov','sum');
+const pofrSeries = seriesAll('pofr','avg');
+const missingSeries = seriesAll('missing','sum');
+const undeliveredSeries = seriesAll('undelivered','sum');
+const refundSeries = seriesAll('refund_orders','sum');
+const rejectedSeries = seriesAll('rejected','sum');
+
+function delta(series){
+  const first = series[0], last = series[series.length-1];
+  if(first === 0) return null;
+  return (last-first)/first*100;
+}
+function kpiCard(label, total, deltaVal, positiveIsGood, suffix=''){
+  let deltaHtml = '';
+  if(deltaVal !== null){
+    const good = positiveIsGood ? deltaVal >= 0 : deltaVal <= 0;
+    const cls = Math.abs(deltaVal) < 0.5 ? 'flat' : (good ? 'down' : 'up');
+    const arrow = deltaVal >= 0 ? '▲' : '▼';
+    deltaHtml = `<div class="delta ${cls}">${arrow} ${fmt(Math.abs(deltaVal),1)}% vs first week</div>`;
+  }
+  return `<div class="kpi"><div class="label">${label}</div><div class="value">${total}${suffix}</div>${deltaHtml}</div>`;
+}
+const kpisEl = document.getElementById('kpis');
+kpisEl.innerHTML =
+  kpiCard('Total GOV', cur+fmt(govSeries.reduce((a,b)=>a+b,0)), delta(govSeries), true) +
+  kpiCard('Total orders', fmt(ordersSeries.reduce((a,b)=>a+b,0)), delta(ordersSeries), true) +
+  kpiCard('Avg POFR%', fmt(pofrSeries.reduce((a,b)=>a+b,0)/pofrSeries.length,1), delta(pofrSeries), true, '%') +
+  kpiCard('Missing items', fmt(missingSeries.reduce((a,b)=>a+b,0)), delta(missingSeries), false) +
+  kpiCard('Undelivered', fmt(undeliveredSeries.reduce((a,b)=>a+b,0)), delta(undeliveredSeries), false) +
+  kpiCard('Refund orders', fmt(refundSeries.reduce((a,b)=>a+b,0)), delta(refundSeries), false) +
+  kpiCard('Rejections', fmt(rejectedSeries.reduce((a,b)=>a+b,0)), delta(rejectedSeries), false);
+
+// ---- Chart helpers ----
+Chart.defaults.color = '#9aa3b2';
+Chart.defaults.borderColor = '#2a2f3a';
+Chart.defaults.font.size = 11;
+
+function lineDatasets(metric){
+  return stores.map((s,i) => ({
+    label: s.replace('Wolt Market | ',''),
+    data: weeks.map(w => D.data[s][w][metric]),
+    borderColor: colors[i], backgroundColor: colors[i],
+    tension: 0.3, pointRadius: 3, borderWidth: 2, fill:false
+  }));
+}
+
+new Chart(document.getElementById('ordersChart'), {
+  type:'line',
+  data:{ labels: weekLabels, datasets: lineDatasets('orders') },
+  options:{ responsive:true, plugins:{legend:{position:'bottom'}} }
+});
+
+new Chart(document.getElementById('govChart'), {
+  type:'line',
+  data:{ labels: weekLabels, datasets: lineDatasets('gov') },
+  options:{ responsive:true, plugins:{legend:{position:'bottom'},
+    tooltip:{callbacks:{label:(c)=>` ${c.dataset.label}: ${cur}${fmt(c.parsed.y)}`}}},
+    scales:{y:{ticks:{callback:(v)=>cur+fmt(v)}}} }
+});
+
+new Chart(document.getElementById('pofrChart'), {
+  type:'line',
+  data:{ labels: weekLabels, datasets: lineDatasets('pofr') },
+  options:{ responsive:true, plugins:{legend:{position:'bottom'},
+    tooltip:{callbacks:{label:(c)=>` ${c.dataset.label}: ${fmt(c.parsed.y,1)}%`}}},
+    scales:{y:{ticks:{callback:(v)=>v+'%'}}} }
+});
+
+// Availability: latest week grouped bar (weighted vs binary) by store
+const lastWeek = weeks[weeks.length-1];
+new Chart(document.getElementById('availChart'), {
+  type:'bar',
+  data:{
+    labels: stores.map(s=>s.replace('Wolt Market | ','')),
+    datasets:[
+      {label:'Weighted availability %', data: stores.map(s=>D.data[s][lastWeek].weighted_avail), backgroundColor:'#5b8def'},
+      {label:'In-stock availability %', data: stores.map(s=>D.data[s][lastWeek].binary_avail), backgroundColor:'#00c2b2'}
+    ]
+  },
+  options:{ responsive:true, plugins:{legend:{position:'bottom'}}, scales:{y:{ticks:{callback:(v)=>v+'%'}, min:0, max:100}} }
+});
+
+// Quality issues totals over 4 weeks, grouped bar by store
+function totalMetric(s, metric){ return weeks.reduce((a,w)=>a+D.data[s][w][metric],0); }
+new Chart(document.getElementById('qualityChart'), {
+  type:'bar',
+  data:{
+    labels: stores.map(s=>s.replace('Wolt Market | ','')),
+    datasets:[
+      {label:'Missing items', data: stores.map(s=>totalMetric(s,'missing')), backgroundColor:'#f5a623'},
+      {label:'Undelivered', data: stores.map(s=>totalMetric(s,'undelivered')), backgroundColor:'#e0555a'},
+      {label:'Refund orders', data: stores.map(s=>totalMetric(s,'refund_orders')), backgroundColor:'#9b6bd6'},
+      {label:'Rejections', data: stores.map(s=>totalMetric(s,'rejected')), backgroundColor:'#5b8def'}
+    ]
+  },
+  options:{ responsive:true, plugins:{legend:{position:'bottom'}} }
+});
+
+// ---- Table ----
+let tableRows = [];
+stores.forEach(s => weeks.forEach(w => {
+  const d = D.data[s][w];
+  tableRows.push([s.replace('Wolt Market | ',''), D.week_labels[w], d.orders, d.gov, d.aov, d.missing, d.undelivered, d.refund_orders, d.refund_value, d.rejected, d.pofr, d.weighted_avail, d.binary_avail]);
+}));
+function renderTable(rows){
+  const tbody = document.querySelector('#dataTable tbody');
+  tbody.innerHTML = rows.map(r => `<tr>
+    <td>${r[0]}</td><td>${r[1]}</td><td>${fmt(r[2])}</td><td>${cur}${fmt(r[3])}</td><td>${cur}${fmt(r[4],1)}</td>
+    <td>${fmt(r[5])}</td><td>${fmt(r[6])}</td><td>${fmt(r[7])}</td><td>${cur}${fmt(r[8])}</td>
+    <td>${fmt(r[9])}</td><td>${pct(r[10])}</td><td>${pct(r[11])}</td><td>${pct(r[12])}</td>
+  </tr>`).join('');
+}
+renderTable(tableRows);
+
+document.querySelectorAll('#dataTable th').forEach((th, idx) => {
+  let asc = true;
+  th.addEventListener('click', () => {
+    tableRows.sort((a,b) => {
+      const av = a[idx], bv = b[idx];
+      const cmp = (typeof av === 'number' && typeof bv === 'number') ? av-bv : String(av).localeCompare(String(bv));
+      return asc ? cmp : -cmp;
+    });
+    asc = !asc;
+    renderTable(tableRows);
+  });
+});
+</script>
+</body>
+</html>
